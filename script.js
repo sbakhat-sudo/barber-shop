@@ -488,8 +488,6 @@
     document.getElementById("fab").href = telHref;
     document.getElementById("cta-call").href = telHref;
     document.getElementById("cta-call-num").textContent = c.phone;
-    document.getElementById("cta-email").href = mailHref;
-    document.getElementById("cta-email-addr").textContent = c.email;
     var waNum = c.phone.replace(/[^\d]/g, "");
     document.getElementById("cta-whatsapp").href = "https://wa.me/" + waNum;
     document.querySelectorAll('.hero-cta a[href^="tel:"]').forEach(function (a) { a.href = telHref; });
