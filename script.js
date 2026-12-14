@@ -60,24 +60,127 @@
     counter: 1
   };
 
+  // `state` è la BOZZA su cui lavora il manager: le modifiche restano qui finché
+  // non preme "Salva modifiche" (che scrive nel localStorage del browser).
   var state = loadState();
   var editMode = false;
+  var dirty = false;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
   function loadState() {
     try {
       var raw = localStorage.getItem(CONTENT_KEY);
-      if (raw) {
-        var saved = JSON.parse(raw);
-        return Object.assign({}, DEFAULTS, saved);
-      }
+      if (raw) return Object.assign(clone(DEFAULTS), JSON.parse(raw));
     } catch (e) {}
-    return JSON.parse(JSON.stringify(DEFAULTS));
+    return clone(DEFAULTS);
   }
 
-  function persist() {
-    try { localStorage.setItem(CONTENT_KEY, JSON.stringify(state)); }
-    catch (e) { alert("Spazio di salvataggio esaurito nel browser: prova a usare foto più leggere."); }
+  // Ogni modifica (testo, aggiunta, eliminazione, foto) segna la bozza come "non salvata".
+  function changed() {
+    if (!dirty) { dirty = true; updateAdminBar(); }
   }
+
+  // Controlla la bozza prima di salvare: ritorna un messaggio d'errore oppure null.
+  function validate() {
+    for (var i = 0; i < state.services.length; i++) {
+      if (!state.services[i].name.trim()) return "Un servizio non ha il nome: compilalo oppure eliminalo.";
+    }
+    for (var j = 0; j < state.team.length; j++) {
+      if (!state.team[j].name.trim()) return "Un barbiere non ha il nome: compilalo oppure eliminalo.";
+    }
+    for (var k = 0; k < state.reviews.length; k++) {
+      if (!state.reviews[k].text.trim()) return "Una recensione è vuota: scrivi il testo oppure eliminala.";
+    }
+    return null;
+  }
+
+  function saveNow() {
+    var problem = validate();
+    if (problem) { toast(problem, "error"); return false; }
+    try {
+      localStorage.setItem(CONTENT_KEY, JSON.stringify(state));
+    } catch (e) {
+      toast("Salvataggio non riuscito: spazio del browser esaurito. Usa foto più leggere.", "error");
+      return false;
+    }
+    dirty = false;
+    updateAdminBar();
+    toast("Modifiche salvate su questo dispositivo ✓", "ok");
+    return true;
+  }
+
+  function discardChanges() {
+    state = loadState();
+    dirty = false;
+    renderAll();
+    updateAdminBar();
+    toast("Modifiche annullate", "ok");
+  }
+
+  // ---------- Dialoghi di conferma e messaggi ----------
+  // buttons: [{ label, cls, onClick }] — il dialogo si chiude da solo al click.
+  function showDialog(title, text, buttons) {
+    var overlay = el("div", "modal-overlay");
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    var box = el("div", "modal-box");
+    box.appendChild(el("h3", null, escapeHTML(title)));
+    box.appendChild(el("p", "muted small", escapeHTML(text)));
+    var actions = el("div", "modal-actions modal-actions-wrap");
+    function close() { overlay.remove(); }
+    buttons.forEach(function (b) {
+      var btn = el("button", "btn btn-sm " + (b.cls || "btn-ghost"), escapeHTML(b.label));
+      btn.type = "button";
+      btn.addEventListener("click", function () { close(); if (b.onClick) b.onClick(); });
+      actions.appendChild(btn);
+    });
+    box.appendChild(actions);
+    overlay.appendChild(box);
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
+    document.body.appendChild(overlay);
+    var last = actions.lastElementChild;
+    if (last) last.focus();
+  }
+
+  // Chiede conferma prima di eliminare qualcosa.
+  function confirmDelete(what, onYes) {
+    showDialog("Eliminare?", "Stai per eliminare " + what + ". Potrai annullare finché non salvi.", [
+      { label: "Annulla", cls: "btn-ghost" },
+      { label: "Elimina", cls: "btn-danger", onClick: onYes }
+    ]);
+  }
+
+  var toastTimer = null;
+  function toast(msg, kind) {
+    var t = document.getElementById("admin-toast");
+    if (!t) {
+      t = el("div", "admin-toast");
+      t.id = "admin-toast";
+      t.setAttribute("role", "status");
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.className = "admin-toast show " + (kind === "error" ? "error" : "ok");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove("show"); }, kind === "error" ? 5000 : 2600);
+  }
+
+  // Aggiorna stato e pulsanti nella barra manager in alto.
+  function updateAdminBar() {
+    var status = document.getElementById("admin-status");
+    var save = document.getElementById("admin-save");
+    var discard = document.getElementById("admin-discard");
+    if (!status || !save || !discard) return;
+    status.textContent = dirty ? "Modifiche non salvate" : "Tutto salvato";
+    status.className = "admin-status" + (dirty ? " dirty" : "");
+    save.disabled = !dirty;
+    discard.disabled = !dirty;
+  }
+
+  window.addEventListener("beforeunload", function (e) {
+    if (editMode && dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
 
   function el(tag, cls, html) {
     var n = document.createElement(tag);
@@ -148,7 +251,8 @@
     if (editMode && opts.onRemove) {
       var rm = el("button", "photo-remove-btn", "✕");
       rm.type = "button";
-      rm.title = "Rimuovi";
+      rm.title = "Elimina foto";
+      rm.setAttribute("aria-label", "Elimina foto");
       rm.addEventListener("click", opts.onRemove);
       wrap.appendChild(rm);
     }
@@ -166,13 +270,13 @@
       ti.style.fontFamily = "var(--font-head)";
       ti.style.fontSize = "28px";
       ti.style.textTransform = "uppercase";
-      ti.addEventListener("input", function () { state.hero.title = ti.value; persist(); });
+      ti.addEventListener("input", function () { state.hero.title = ti.value; changed(); });
       titleEl.appendChild(ti);
 
       subEl.innerHTML = "";
       var si = el("textarea", "admin-input textarea");
       si.value = state.hero.subtitle;
-      si.addEventListener("input", function () { state.hero.subtitle = si.value; persist(); });
+      si.addEventListener("input", function () { state.hero.subtitle = si.value; changed(); });
       subEl.appendChild(si);
     } else {
       titleEl.innerHTML = state.hero.title.split("\n").map(escapeHTML).join("<br>");
@@ -188,7 +292,7 @@
       upBtn.type = "button";
       upBtn.title = "Cambia foto hero";
       upBtn.addEventListener("click", function () {
-        pickPhoto(1920, function (dataUrl) { state.heroPhoto = dataUrl; persist(); renderHero(); });
+        pickPhoto(1920, function (dataUrl) { state.heroPhoto = dataUrl; changed(); renderHero(); });
       });
       heroPh.appendChild(upBtn);
     }
@@ -211,10 +315,14 @@
         li.appendChild(inputFor(s, "name", "Nome servizio"));
         li.appendChild(inputFor(s, "desc", "Descrizione"));
         li.appendChild(inputFor(s, "price", "Prezzo"));
-        var rm = el("button", "photo-remove-btn", "✕");
+        var rm = el("button", "btn-delete", "Elimina");
         rm.type = "button";
-        rm.style.position = "static";
-        rm.addEventListener("click", function () { state.services.splice(i, 1); persist(); renderServices(); });
+        rm.title = "Elimina questo servizio";
+        rm.addEventListener("click", function () {
+          confirmDelete("il servizio «" + (s.name || "senza nome") + "»", function () {
+            state.services.splice(i, 1); changed(); renderServices();
+          });
+        });
         li.appendChild(rm);
       } else {
         li.innerHTML =
@@ -238,7 +346,7 @@
     var input = el("input", "admin-input");
     input.value = obj[field];
     input.placeholder = placeholder;
-    input.addEventListener("input", function () { obj[field] = input.value; persist(); });
+    input.addEventListener("input", function () { obj[field] = input.value; changed(); });
     return input;
   }
 
@@ -252,16 +360,20 @@
       slotWrap.style.position = "relative";
       slotWrap.appendChild(photoSlot({
         label: "Foto barbiere", defaultSrc: t.photoDefault, src: t.photo, maxDim: 900,
-        onUpload: function (dataUrl) { t.photo = dataUrl; persist(); renderTeam(); }
+        onUpload: function (dataUrl) { t.photo = dataUrl; changed(); renderTeam(); }
       }));
       initTilt(slotWrap);
       art.appendChild(slotWrap);
       if (editMode) {
         art.appendChild(inputFor(t, "name", "Nome"));
         art.appendChild(inputFor(t, "role", "Ruolo"));
-        var rm = el("button", "btn-dashed", "Rimuovi");
+        var rm = el("button", "btn-delete btn-delete-block", "Elimina barbiere");
         rm.type = "button";
-        rm.addEventListener("click", function () { state.team.splice(i, 1); persist(); renderTeam(); });
+        rm.addEventListener("click", function () {
+          confirmDelete("il barbiere «" + (t.name || "senza nome") + "»", function () {
+            state.team.splice(i, 1); changed(); renderTeam();
+          });
+        });
         art.appendChild(rm);
       } else {
         art.appendChild(el("h3", null, escapeHTML(t.name)));
@@ -279,8 +391,10 @@
     list.forEach(function (g, i) {
       var slot = photoSlot({
         label: "Foto", defaultSrc: g.photoDefault, src: g.photo, maxDim: maxDim,
-        onUpload: function (dataUrl) { g.photo = dataUrl; persist(); renderPhotoGrid(containerId, list, maxDim); },
-        onRemove: editMode ? function () { list.splice(i, 1); persist(); renderPhotoGrid(containerId, list, maxDim); } : null
+        onUpload: function (dataUrl) { g.photo = dataUrl; changed(); renderPhotoGrid(containerId, list, maxDim); },
+        onRemove: editMode ? function () {
+          confirmDelete("questa foto", function () { list.splice(i, 1); changed(); renderPhotoGrid(containerId, list, maxDim); });
+        } : null
       });
       slot.classList.add("tilt");
       initTilt(slot);
@@ -299,12 +413,16 @@
         card.appendChild(inputFor(r, "stars", "★★★★★"));
         var ta = el("textarea", "admin-input textarea");
         ta.value = r.text;
-        ta.addEventListener("input", function () { r.text = ta.value; persist(); });
+        ta.addEventListener("input", function () { r.text = ta.value; changed(); });
         card.appendChild(ta);
         card.appendChild(inputFor(r, "name", "Nome cliente"));
-        var rm = el("button", "btn-dashed", "Rimuovi");
+        var rm = el("button", "btn-delete btn-delete-block", "Elimina recensione");
         rm.type = "button";
-        rm.addEventListener("click", function () { state.reviews.splice(i, 1); persist(); renderReviews(); });
+        rm.addEventListener("click", function () {
+          confirmDelete("la recensione di «" + (r.name || "senza nome") + "»", function () {
+            state.reviews.splice(i, 1); changed(); renderReviews();
+          });
+        });
         card.appendChild(rm);
       } else {
         card.appendChild(el("div", "stars", escapeHTML(r.stars)));
@@ -330,7 +448,7 @@
         input.style.maxWidth = "180px";
         input.style.textAlign = "right";
         input.value = h.time;
-        input.addEventListener("input", function () { h.time = input.value; persist(); });
+        input.addEventListener("input", function () { h.time = input.value; changed(); });
         li.appendChild(input);
       } else {
         li.appendChild(el("span", null, escapeHTML(h.time)));
@@ -348,9 +466,9 @@
       ina.value = state.contact.address;
       inp.value = state.contact.phone;
       ine.value = state.contact.email;
-      ina.oninput = function () { state.contact.address = ina.value; persist(); updateContactViews(); };
-      inp.oninput = function () { state.contact.phone = inp.value; persist(); updateContactViews(); };
-      ine.oninput = function () { state.contact.email = ine.value; persist(); updateContactViews(); };
+      ina.oninput = function () { state.contact.address = ina.value; changed(); updateContactViews(); };
+      inp.oninput = function () { state.contact.phone = inp.value; changed(); updateContactViews(); };
+      ine.oninput = function () { state.contact.email = ine.value; changed(); updateContactViews(); };
     }
     updateContactViews();
   }
@@ -397,6 +515,7 @@
     document.getElementById("admin-banner").hidden = !v;
     document.body.classList.toggle("is-admin", v);
     renderAll();
+    updateAdminBar();
   }
 
   function initAdmin() {
@@ -425,32 +544,67 @@
     document.getElementById("admin-login").addEventListener("click", tryLogin);
     pwInput.addEventListener("keydown", function (e) { if (e.key === "Enter") tryLogin(); });
 
-    document.getElementById("admin-exit").addEventListener("click", function () {
+    function leaveEditMode() {
       try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+      state = loadState();
+      dirty = false;
       setEditMode(false);
+    }
+    document.getElementById("admin-exit").addEventListener("click", function () {
+      if (!dirty) { leaveEditMode(); return; }
+      showDialog("Modifiche non salvate", "Hai fatto delle modifiche che non hai ancora salvato. Cosa vuoi fare?", [
+        { label: "Continua a modificare", cls: "btn-ghost" },
+        { label: "Esci senza salvare", cls: "btn-danger", onClick: leaveEditMode },
+        { label: "Salva ed esci", cls: "btn-accent", onClick: function () { if (saveNow()) leaveEditMode(); } }
+      ]);
     });
+
+    document.getElementById("admin-save").addEventListener("click", saveNow);
+    document.getElementById("admin-discard").addEventListener("click", function () {
+      showDialog("Annullare le modifiche?", "Tutto quello che hai cambiato dall'ultimo salvataggio andrà perso.", [
+        { label: "No, continua", cls: "btn-ghost" },
+        { label: "Sì, annulla modifiche", cls: "btn-danger", onClick: discardChanges }
+      ]);
+    });
+    // Ctrl/Cmd + S salva, come in qualsiasi editor.
+    document.addEventListener("keydown", function (e) {
+      if (editMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty) saveNow();
+      }
+    });
+
+    // Dopo "Aggiungi" la nuova riga compare in fondo alla lista, già pronta da compilare.
+    function focusNewRow(listSelector) {
+      var last = document.querySelector(listSelector + " > :last-child");
+      if (!last) return;
+      var field = last.querySelector("input, textarea");
+      last.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (field) { field.focus({ preventScroll: true }); field.select(); }
+    }
 
     var addSvc = document.getElementById("add-service");
     if (addSvc) addSvc.addEventListener("click", function () {
       state.services.push({ name: "Nuovo servizio", desc: "Descrizione", price: "€0" });
-      persist(); renderServices();
+      changed(); renderServices(); focusNewRow("#services");
     });
     var addTeam = document.getElementById("add-team");
     if (addTeam) addTeam.addEventListener("click", function () {
       state.counter++;
       state.team.push({ id: "team-" + state.counter, name: "Nuovo barbiere", role: "Barbiere", photoDefault: "", photo: null });
-      persist(); renderTeam();
+      changed(); renderTeam(); focusNewRow("#team-list");
     });
     var addGal = document.getElementById("add-gallery");
     if (addGal) addGal.addEventListener("click", function () {
       state.counter++;
       state.gallery.push({ id: "gal-" + state.counter, photoDefault: "", photo: null });
-      persist(); renderPhotoGrid("gallery-list", state.gallery, 1280);
+      changed(); renderPhotoGrid("gallery-list", state.gallery, 1280);
+      toast("Foto aggiunta: premi ✎ per scegliere l'immagine", "ok");
     });
     var addRev = document.getElementById("add-review");
     if (addRev) addRev.addEventListener("click", function () {
       state.reviews.push({ name: "Cliente", stars: "★★★★★", text: "Nuova recensione" });
-      persist(); renderReviews();
+      changed(); renderReviews(); focusNewRow("#reviews-list");
     });
 
     try { if (sessionStorage.getItem(SESSION_KEY) === "1") setEditMode(true); } catch (e) {}

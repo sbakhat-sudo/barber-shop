@@ -14,8 +14,15 @@
 
   <!-- BANNER MODALITÀ MANAGER -->
   <div class="admin-banner" id="admin-banner" hidden>
-    <span>Modalità manager attiva — modifica prezzi, testi, team, recensioni e foto</span>
-    <button type="button" class="btn btn-ghost btn-sm" id="admin-exit">Esci</button>
+    <div class="admin-banner-info">
+      <span class="admin-banner-title">Modalità manager</span>
+      <span class="admin-status" id="admin-status">Tutto salvato</span>
+    </div>
+    <div class="admin-banner-actions">
+      <button type="button" class="btn btn-ghost btn-sm" id="admin-discard" disabled>Annulla modifiche</button>
+      <button type="button" class="btn btn-ink btn-sm" id="admin-save" disabled>💾 Salva modifiche</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="admin-exit">Esci</button>
+    </div>
   </div>
 
   <!-- NAV -->
@@ -172,11 +179,8 @@
       </svg>
       <span class="logo-text">DAOUDI <em>S.R.L.S</em></span>
     </div>
-    <div class="small">© <span id="year">2026</span> Daoudi S.r.l.s — Via Antonio Gramsci 75r, Genova</div>
+    <div class="small"><button type="button" class="copyright-key" id="admin-open" aria-label="Area manager">©</button> <span id="year">2026</span> Daoudi S.r.l.s — Via Antonio Gramsci 75r, Genova</div>
   </footer>
-  <div class="footer-admin-link">
-    <a href="#" id="admin-open">⚙ Area manager</a>
-  </div>
 
   <a href="tel:+393513624891" class="fab btn btn-accent" id="fab">📞 Chiama</a>
 

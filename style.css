@@ -238,9 +238,9 @@ input, textarea, select, button { font-family:'Barlow',sans-serif; }
 .footer .logo { color:#ededeb; font-size:18px; }
 .footer .logo span { color:var(--accent); }
 .footer .small { color:#6a6d6f; }
-.footer-admin-link { text-align:center; padding:0 0 18px; background:#0e0f10; }
-.footer-admin-link a { cursor:pointer; color:#6a6d6f; font-size:11px; letter-spacing:1px; text-transform:uppercase; }
-.footer-admin-link a:hover { color:var(--accent); }
+/* Il © nel footer è l'ingresso discreto all'Area manager: stesso aspetto del testo, nessun segno evidente. */
+.copyright-key { background:none; border:0; padding:0; margin:0; font:inherit; color:inherit; cursor:default; }
+.copyright-key:focus-visible { outline:1px dashed var(--accent); outline-offset:2px; }
 
 /* ===== Floating CTA (mobile) ===== */
 .fab { position:fixed; right:18px; bottom:18px; z-index:60; display:none; padding:14px 22px; box-shadow:0 8px 24px rgba(0,0,0,.35); }
@@ -248,11 +248,39 @@ input, textarea, select, button { font-family:'Barlow',sans-serif; }
 /* ===== Admin banner ===== */
 .admin-banner {
   position:sticky; top:0; z-index:100; background:var(--accent); color:var(--accent-ink);
-  padding:10px 5%; display:flex; justify-content:space-between; align-items:center;
+  padding:10px 5%; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;
   font-weight:800; text-transform:uppercase; font-size:13px; letter-spacing:.5px;
   animation:fadeUp .3s ease;
 }
 .admin-banner .btn-sm { color:var(--accent-ink); border-color:var(--accent-ink); }
+.admin-banner-info { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.admin-banner-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.admin-status { padding:4px 10px; border-radius:99px; background:rgba(0,0,0,.14); font-size:12px; }
+.admin-status.dirty { background:var(--accent-ink); color:#ffd166; }
+.btn-ink { background:var(--accent-ink); color:var(--accent); }
+.btn-ink:hover { color:var(--accent); }
+.admin-banner .btn-ink { color:var(--accent); border:none; }
+.btn:disabled { opacity:.4; cursor:not-allowed; transform:none; box-shadow:none; }
+.btn-danger { background:#ff4d4d; color:#fff; }
+.btn-danger:hover { color:#fff; opacity:.92; }
+.btn-delete {
+  background:transparent; border:1px solid #ff6a6a; color:#ff6a6a; cursor:pointer;
+  padding:8px 14px; border-radius:var(--radius); font-weight:700; font-size:12px;
+  text-transform:uppercase; transition:background .15s, color .15s;
+}
+.btn-delete:hover { background:#ff4d4d; color:#fff; }
+.btn-delete-block { width:100%; padding:12px; }
+.modal-actions-wrap { flex-wrap:wrap; }
+.is-admin .fab { display:none; }
+.admin-toast {
+  position:fixed; left:50%; bottom:24px; z-index:300; transform:translate(-50%, 20px);
+  max-width:min(92vw, 460px); padding:12px 20px; border-radius:var(--radius);
+  font-weight:700; font-size:14px; box-shadow:var(--shadow); opacity:0; pointer-events:none;
+  transition:opacity .2s ease, transform .2s ease;
+}
+.admin-toast.show { opacity:1; transform:translate(-50%, 0); }
+.admin-toast.ok { background:var(--accent); color:var(--accent-ink); }
+.admin-toast.error { background:#ff4d4d; color:#fff; }
 .admin-only { display:flex; flex-direction:column; gap:10px; }
 .admin-input {
   background:var(--input-bg); border:1px dashed var(--accent); color:var(--text);
