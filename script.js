@@ -104,7 +104,16 @@
   var PUBLISH_BRANCH = "main";
   var PUBLISH_FILE = "content.json";
   var TOKEN_KEY = "daoudi-gh-token";
+  var PUBLISHED_KEY = "daoudi-published-stamp"; // updatedAt dell'ultima versione pubblicata da questo browser
   var publishStatus = ""; // "", "working", "ok", "error"
+
+  // C'è un salvataggio locale che non è ancora stato pubblicato (e il token c'è)?
+  function hasUnpublished() {
+    try {
+      if (!getToken() || localStorage.getItem(CONTENT_KEY) === null) return false;
+      return localStorage.getItem(PUBLISHED_KEY) !== (state.updatedAt || "legacy");
+    } catch (e) { return false; }
+  }
 
   function getToken() {
     try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
@@ -163,7 +172,9 @@
     }
     publishStatus = "working";
     updateAdminBar();
+    var stamp = state.updatedAt || "legacy";
     publishToGitHub(token, 0).then(function () {
+      try { localStorage.setItem(PUBLISHED_KEY, stamp); } catch (e) {}
       publishStatus = "ok";
       updateAdminBar();
       toast("Pubblicato ✓ Sul sito online compare tra 1–2 minuti.", "ok");
@@ -232,7 +243,7 @@
     remove.type = "button";
     remove.addEventListener("click", function () {
       try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
-      close(); toast("Token rimosso: le modifiche resteranno solo su questo dispositivo.", "ok");
+      close(); updateAdminBar(); toast("Token rimosso: le modifiche resteranno solo su questo dispositivo.", "ok");
     });
     var ok = el("button", "btn btn-accent btn-sm", "Salva token");
     ok.type = "button";
@@ -240,7 +251,7 @@
       var v = input.value.trim();
       if (!v) { toast("Incolla il token.", "error"); return; }
       try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { toast("Impossibile salvare il token in questo browser.", "error"); return; }
-      close(); toast("Token salvato ✓ Ora «Salva modifiche» pubblica per tutti.", "ok");
+      close(); updateAdminBar(); toast("Token salvato ✓ Ora «Salva modifiche» pubblica per tutti.", "ok");
     });
     actions.appendChild(cancel);
     if (getToken()) actions.appendChild(remove);
@@ -319,9 +330,12 @@
     else if (publishStatus === "working") text = "Pubblicazione in corso…";
     else if (publishStatus === "ok") text = "Salvato e pubblicato";
     else if (publishStatus === "error") text = "Salvato qui, non pubblicato";
+    else if (hasUnpublished()) text = "Salvato qui, non pubblicato";
+    var unpublished = !dirty && publishStatus !== "working" && (publishStatus === "error" || hasUnpublished());
     status.textContent = text;
-    status.className = "admin-status" + (dirty || publishStatus === "error" ? " dirty" : "");
-    save.disabled = !dirty;
+    status.className = "admin-status" + (dirty || unpublished ? " dirty" : "");
+    save.textContent = unpublished ? "🚀 Pubblica" : "💾 Salva modifiche";
+    save.disabled = !dirty && !unpublished;
     discard.disabled = !dirty;
   }
 
