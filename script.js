@@ -2,13 +2,9 @@
   "use strict";
 
   var CONTENT_KEY = "daoudi-content-v3";
-  var SESSION_KEY = "daoudi-admin-session";
 
-  // NB: password lato client — serve solo a evitare modifiche accidentali
-  // di un visitatore curioso, NON è una vera misura di sicurezza (chiunque
-  // guardi il codice sorgente la può vedere). Le modifiche fatte in modalità
-  // manager restano salvate solo in QUESTO browser/dispositivo.
-  var ADMIN_PASSWORD = "Daoudi2026";
+  // La password del manager NON è nel codice: la controlla il server (variabile
+  // MANAGER_PASSWORD su Vercel, vedi api/login.js e README).
 
   var DEFAULTS = {
     hero: {
@@ -96,102 +92,120 @@
     return null;
   }
 
-  // ---------- Pubblicazione su GitHub (senza database) ----------
-  // Il contenuto "vero" del sito vive nel file content.json del repository: tutti i visitatori
-  // (PC e telefono) lo leggono all'apertura. "Salva modifiche" lo aggiorna tramite l'API di GitHub
-  // usando un token personale che il manager inserisce UNA volta da "Pubblicazione" (resta solo
-  // in questo browser, mai nel codice). Il sito online si aggiorna quando l'hosting ripubblica.
-  var PUBLISH_REPO = "sbakhat-sudo/barber-shop";
-  var PUBLISH_BRANCH = "main";
-  var PUBLISH_FILE = "content.json";
-  var TOKEN_KEY = "daoudi-gh-token";
-  var PUBLISHED_KEY = "daoudi-published-stamp"; // updatedAt dell'ultima versione pubblicata da questo browser
+  // ---------- Pubblicazione (funzioni Vercel: niente database, niente token) ----------
+  // Il contenuto "vero" del sito sta sul server (/api/content): tutti i visitatori, su PC e telefono,
+  // lo leggono all'apertura. Il manager entra con la password (controllata dal server, non scritta nel
+  // codice) e "Salva modifiche" aggiorna subito il sito per tutti. Le foto caricate vanno sul server
+  // (/api/upload): nel contenuto resta solo il loro indirizzo.
+  var PUBLISHED_KEY = "daoudi-published-stamp"; // data dell'ultima versione pubblicata da questo browser
+  var PW_KEY = "daoudi-admin-pw";               // password per questa sessione (si cancella chiudendo la scheda)
   var publishStatus = ""; // "", "working", "ok", "error"
+  var adminPassword = "";
 
-  // C'è un salvataggio locale che non è ancora stato pubblicato (e il token c'è)?
+  // C'è un salvataggio locale che non è ancora stato pubblicato?
   function hasUnpublished() {
     try {
-      if (!getToken() || localStorage.getItem(CONTENT_KEY) === null) return false;
+      if (localStorage.getItem(CONTENT_KEY) === null) return false;
       return localStorage.getItem(PUBLISHED_KEY) !== (state.updatedAt || "legacy");
     } catch (e) { return false; }
   }
 
-  function getToken() {
-    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
-  }
-
-  function utf8ToBase64(str) {
-    var bytes = new TextEncoder().encode(str);
-    var bin = "";
-    for (var i = 0; i < bytes.length; i += 0x8000) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    }
-    return btoa(bin);
-  }
-
-  function ghRequest(method, body, token) {
-    var url = "https://api.github.com/repos/" + PUBLISH_REPO + "/contents/" + PUBLISH_FILE;
-    if (method === "GET") url += "?ref=" + PUBLISH_BRANCH;
-    return fetch(url, {
+  function api(path, method, body) {
+    return fetch(path, {
       method: method,
-      headers: {
-        "Accept": "application/vnd.github+json",
-        "Authorization": "Bearer " + token,
-        "X-GitHub-Api-Version": "2022-11-28"
-      },
-      body: body ? JSON.stringify(body) : undefined
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      cache: "no-store"
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var e = new Error(data.error || ("http_" + res.status));
+          e.status = res.status;
+          throw e;
+        }
+        return data;
+      });
     });
   }
 
-  // Scrive content.json nel repository. Ritorna una Promise che si risolve a true se è andata a buon fine.
-  function publishToGitHub(token, attempt) {
-    var json = JSON.stringify(state, null, 1);
-    return ghRequest("GET", null, token).then(function (res) {
-      if (res.status === 404) return null; // il file non esiste ancora: lo crea
-      if (res.status === 401 || res.status === 403) throw new Error("token");
-      if (!res.ok) throw new Error("GET " + res.status);
-      return res.json().then(function (j) { return j.sha; });
-    }).then(function (sha) {
-      var body = { message: "Aggiorna contenuti del sito (Area manager)", content: utf8ToBase64(json), branch: PUBLISH_BRANCH };
-      if (sha) body.sha = sha;
-      return ghRequest("PUT", body, token);
-    }).then(function (res) {
-      if (res.status === 409 && !attempt) return publishToGitHub(token, 1); // il file è cambiato nel frattempo: riprova
-      // 404 sul PUT = GitHub nasconde il repository a un token senza accesso: stesso rimedio.
-      if (res.status === 401 || res.status === 403 || res.status === 404) throw new Error("token");
-      if (!res.ok) throw new Error("PUT " + res.status);
-      return true;
-    });
+  function apiErrorText(err) {
+    var code = err && err.message;
+    if (err && err.status === 401) return "Password non valida: esci dall'Area manager e rientra.";
+    if (code === "not_configured") return "Il sito non è ancora configurato per salvare (manca la password su Vercel).";
+    if (code === "storage") return "L'archivio del sito non è collegato su Vercel (Storage → Blob).";
+    if (code === "too_large") return "La foto è troppo pesante: usane una più leggera.";
+    return "Impossibile contattare il server. Controlla la connessione e riprova.";
+  }
+
+  function uploadPhoto(dataUrl, pw) {
+    return api("/api/upload", "POST", { password: pw, dataUrl: dataUrl }).then(function (r) { return r.url; });
+  }
+
+  // Carica la foto scelta sul server e solo dopo la mette nel sito (apply riceve l'indirizzo).
+  function uploadThen(dataUrl, apply) {
+    toast("Caricamento foto…", "ok");
+    uploadPhoto(dataUrl, adminPassword).then(function (url) {
+      apply(url);
+      changed();
+      toast("Foto caricata ✓ Premi «Salva modifiche» per pubblicarla.", "ok");
+    }, function (err) { toast(apiErrorText(err), "error"); });
+  }
+
+  // Foto rimaste nel browser come dati (salvate prima di questa versione) vanno sul server.
+  function migratePhotos(s, pw) {
+    var targets = [];
+    function isData(v) { return typeof v === "string" && v.indexOf("data:image") === 0; }
+    if (isData(s.heroPhoto)) targets.push([s, "heroPhoto"]);
+    s.team.forEach(function (t) { if (isData(t.photo)) targets.push([t, "photo"]); });
+    s.gallery.forEach(function (g) { if (isData(g.photo)) targets.push([g, "photo"]); });
+    return targets.reduce(function (chain, pair) {
+      return chain.then(function () {
+        return uploadPhoto(pair[0][pair[1]], pw).then(function (url) { pair[0][pair[1]] = url; });
+      });
+    }, Promise.resolve()).then(function () { return targets.length > 0; });
   }
 
   function publish() {
-    var token = getToken();
-    if (!token) {
-      publishStatus = "";
-      toast("Salvato su questo dispositivo. Per pubblicarlo per tutti imposta \"Pubblicazione\".", "ok");
+    var pw = adminPassword; // copiata subito: "Salva ed esci" azzera la variabile prima della fine
+    if (!pw) {
+      publishStatus = "error";
+      updateAdminBar();
+      toast("Sessione scaduta: esci dall'Area manager e rientra con la password.", "error");
       return;
     }
     publishStatus = "working";
     updateAdminBar();
-    var stamp = state.updatedAt || "legacy";
-    publishToGitHub(token, 0).then(function () {
-      try { localStorage.setItem(PUBLISHED_KEY, stamp); } catch (e) {}
+    var snap = clone(state);
+    var migrated = false;
+    migratePhotos(snap, pw).then(function (m) {
+      migrated = m;
+      return api("/api/publish", "POST", { password: pw, content: snap });
+    }).then(function (res) {
+      // NB: `state` non si sostituisce mai con un nuovo oggetto: i campi di testo sono legati a quello attuale.
+      if (!dirty) {
+        state.updatedAt = res.updatedAt; // l'ora è quella del server, uguale per tutti
+        if (migrated) {
+          state.heroPhoto = snap.heroPhoto;
+          state.team.forEach(function (t, i) { if (snap.team[i]) t.photo = snap.team[i].photo; });
+          state.gallery.forEach(function (g, i) { if (snap.gallery[i]) g.photo = snap.gallery[i].photo; });
+          renderAll();
+        }
+        try { localStorage.setItem(CONTENT_KEY, JSON.stringify(state)); } catch (e) {}
+      }
+      try { localStorage.setItem(PUBLISHED_KEY, res.updatedAt); } catch (e) {}
       publishStatus = "ok";
       updateAdminBar();
-      toast("Pubblicato ✓ Sul sito online compare tra 1–2 minuti.", "ok");
+      toast("Pubblicato ✓ Lo vedono subito tutti, anche dal telefono.", "ok");
     }, function (err) {
       publishStatus = "error";
       updateAdminBar();
-      var msg = err && err.message === "token"
-        ? "Pubblicazione rifiutata: il token non è valido o non ha il permesso. Controllalo in \"Pubblicazione\"."
-        : "Pubblicazione non riuscita (controlla la connessione). Le modifiche sono salvate su questo dispositivo: riprova con Salva.";
-      toast(msg, "error");
+      toast(apiErrorText(err) + " Le modifiche restano salvate su questo dispositivo.", "error");
     });
   }
 
-  // Legge il contenuto pubblicato (content.json) e lo usa se è più recente di quello locale.
+  // Legge il contenuto pubblicato e lo usa se è più recente di quello locale. Ritorna sempre una Promise.
   function loadPublished() {
-    fetch(PUBLISH_FILE + "?t=" + Date.now(), { cache: "no-store" }).then(function (res) {
+    return fetch("/api/content?t=" + Date.now(), { cache: "no-store" }).then(function (res) {
       if (!res.ok) return null;
       return res.json();
     }).then(function (remote) {
@@ -210,58 +224,13 @@
     try {
       localStorage.setItem(CONTENT_KEY, JSON.stringify(state));
     } catch (e) {
-      toast("Salvataggio non riuscito: spazio del browser esaurito. Usa foto più leggere.", "error");
+      toast("Salvataggio non riuscito: spazio del browser esaurito.", "error");
       return false;
     }
     dirty = false;
     updateAdminBar();
     publish();
     return true;
-  }
-
-  function showPublishSettings() {
-    var overlay = el("div", "modal-overlay");
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
-    var box = el("div", "modal-box");
-    box.appendChild(el("h3", null, "Pubblicazione"));
-    box.appendChild(el("p", "muted small",
-      "Per far vedere le modifiche a tutti (PC e telefono) serve un token GitHub personale, da creare una sola volta: " +
-      "GitHub → Settings → Developer settings → Fine-grained tokens → repository «barber-shop» → permesso «Contents: Read and write». " +
-      "Il token resta solo in questo browser."));
-    var input = el("input");
-    input.type = "password";
-    input.placeholder = "github_pat_…";
-    input.autocomplete = "off";
-    input.value = getToken();
-    box.appendChild(input);
-    var actions = el("div", "modal-actions modal-actions-wrap");
-    function close() { overlay.remove(); }
-    var cancel = el("button", "btn btn-ghost btn-sm", "Chiudi");
-    cancel.type = "button";
-    cancel.addEventListener("click", close);
-    var remove = el("button", "btn btn-danger btn-sm", "Rimuovi token");
-    remove.type = "button";
-    remove.addEventListener("click", function () {
-      try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
-      close(); updateAdminBar(); toast("Token rimosso: le modifiche resteranno solo su questo dispositivo.", "ok");
-    });
-    var ok = el("button", "btn btn-accent btn-sm", "Salva token");
-    ok.type = "button";
-    ok.addEventListener("click", function () {
-      var v = input.value.trim();
-      if (!v) { toast("Incolla il token.", "error"); return; }
-      try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { toast("Impossibile salvare il token in questo browser.", "error"); return; }
-      close(); updateAdminBar(); toast("Token salvato ✓ Ora «Salva modifiche» pubblica per tutti.", "ok");
-    });
-    actions.appendChild(cancel);
-    if (getToken()) actions.appendChild(remove);
-    actions.appendChild(ok);
-    box.appendChild(actions);
-    overlay.appendChild(box);
-    overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
-    document.body.appendChild(overlay);
-    input.focus();
   }
 
   function discardChanges() {
@@ -454,7 +423,9 @@
       upBtn.type = "button";
       upBtn.title = "Cambia foto hero";
       upBtn.addEventListener("click", function () {
-        pickPhoto(1920, function (dataUrl) { state.heroPhoto = dataUrl; changed(); renderHero(); });
+        pickPhoto(1920, function (dataUrl) {
+          uploadThen(dataUrl, function (url) { state.heroPhoto = url; renderHero(); });
+        });
       });
       heroPh.appendChild(upBtn);
     }
@@ -522,7 +493,7 @@
       slotWrap.style.position = "relative";
       slotWrap.appendChild(photoSlot({
         label: "Foto barbiere", defaultSrc: t.photoDefault, src: t.photo, maxDim: 900,
-        onUpload: function (dataUrl) { t.photo = dataUrl; changed(); renderTeam(); }
+        onUpload: function (dataUrl) { uploadThen(dataUrl, function (url) { t.photo = url; renderTeam(); }); }
       }));
       initTilt(slotWrap);
       art.appendChild(slotWrap);
@@ -553,7 +524,7 @@
     list.forEach(function (g, i) {
       var slot = photoSlot({
         label: "Foto", defaultSrc: g.photoDefault, src: g.photo, maxDim: maxDim,
-        onUpload: function (dataUrl) { g.photo = dataUrl; changed(); renderPhotoGrid(containerId, list, maxDim); },
+        onUpload: function (dataUrl) { uploadThen(dataUrl, function (url) { g.photo = url; renderPhotoGrid(containerId, list, maxDim); }); },
         onRemove: editMode ? function () {
           confirmDelete("questa foto", function () { list.splice(i, 1); changed(); renderPhotoGrid(containerId, list, maxDim); });
         } : null
@@ -705,20 +676,30 @@
     document.getElementById("admin-cancel").addEventListener("click", function () { modal.hidden = true; });
     modal.addEventListener("click", function (e) { if (e.target === modal) modal.hidden = true; });
 
+    var loginBtn = document.getElementById("admin-login");
     function tryLogin() {
-      if (pwInput.value === ADMIN_PASSWORD) {
-        try { sessionStorage.setItem(SESSION_KEY, "1"); } catch (e) {}
+      var typed = pwInput.value;
+      if (!typed) { errorEl.textContent = "Inserisci la password."; errorEl.hidden = false; return; }
+      loginBtn.disabled = true;
+      errorEl.hidden = true;
+      api("/api/login", "POST", { password: typed }).then(function () {
+        adminPassword = typed;
+        try { sessionStorage.setItem(PW_KEY, typed); } catch (e) {}
         modal.hidden = true;
         setEditMode(true);
-      } else {
+      }, function (err) {
+        errorEl.textContent = err && err.status === 401 ? "Password errata."
+          : err && err.message === "not_configured" ? "Il sito non è ancora configurato: manca la password su Vercel."
+          : "Impossibile contattare il server. Riprova.";
         errorEl.hidden = false;
-      }
+      }).then(function () { loginBtn.disabled = false; });
     }
-    document.getElementById("admin-login").addEventListener("click", tryLogin);
+    loginBtn.addEventListener("click", tryLogin);
     pwInput.addEventListener("keydown", function (e) { if (e.key === "Enter") tryLogin(); });
 
     function leaveEditMode() {
-      try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+      try { sessionStorage.removeItem(PW_KEY); } catch (e) {}
+      adminPassword = "";
       state = loadState();
       dirty = false;
       setEditMode(false);
@@ -733,7 +714,6 @@
     });
 
     document.getElementById("admin-save").addEventListener("click", saveNow);
-    document.getElementById("admin-publish-settings").addEventListener("click", showPublishSettings);
     document.getElementById("admin-discard").addEventListener("click", function () {
       showDialog("Annullare le modifiche?", "Tutto quello che hai cambiato dall'ultimo salvataggio andrà perso.", [
         { label: "No, continua", cls: "btn-ghost" },
@@ -781,7 +761,10 @@
       changed(); renderReviews(); focusNewRow("#reviews-list");
     });
 
-    try { if (sessionStorage.getItem(SESSION_KEY) === "1") setEditMode(true); } catch (e) {}
+    try {
+      var savedPw = sessionStorage.getItem(PW_KEY);
+      if (savedPw) { adminPassword = savedPw; setEditMode(true); }
+    } catch (e) {}
   }
 
   // ---------- Menu mobile ----------

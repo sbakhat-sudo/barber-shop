@@ -25,33 +25,35 @@ un piccolo server locale evita sorprese.)
 
 ## Prenotazioni
 
-Niente modulo da compilare: nella sezione "Prenota il tuo posto" ci sono tre pulsanti
-**Chiama ora**, **Scrivi un'email** e **WhatsApp** che aprono direttamente l'app giusta
+Niente modulo da compilare: nella sezione "Prenota il tuo posto" ci sono tre riquadri
+**Chiama ora**, **WhatsApp** e **Dove siamo** che aprono direttamente l'app giusta
 con il numero/indirizzo del negozio.
 
 ## Area manager (modifica contenuti dal sito)
 
-In fondo alla pagina c'è il link **"⚙ Area manager"**. Inserendo la password si entra in
-modalità modifica e si può cambiare: testo hero, servizi e prezzi, team (nome/ruolo/foto),
-foto della galleria, recensioni, orari e dati di contatto.
+Nel footer, il simbolo **©** è l'ingresso nascosto: cliccandolo si inserisce la password e si entra
+in modalità modifica (testo hero, servizi e prezzi, team, foto, recensioni, orari, contatti).
+**"Salva modifiche" pubblica da solo**: le modifiche compaiono subito per tutti, PC e telefono.
+Nessun token, nessun passaggio in più.
 
-- **Password attuale:** `Daoudi2026` — modificabile nel file `script.js`, costante `ADMIN_PASSWORD`
-  in cima al file. Va cambiata prima di rendere il sito pubblico.
-- **Importante — limite di questa modalità:** essendo un sito statico senza database, le
-  modifiche fatte in "Area manager" si salvano **solo nel browser/dispositivo** su cui sono
-  state fatte (localStorage). Gli altri visitatori del sito pubblico **non le vedono**.
-  È utile per provare rapidamente come apparirebbe una modifica, ma per aggiornare il sito
-  "vero" bisogna poi riportare i nuovi testi/prezzi/foto direttamente nel codice (`script.js`,
-  oggetto `DEFAULTS`) e ripubblicare. Se vuoi che le modifiche del manager siano visibili a
-  tutti in tempo reale, serve collegare un database (es. Supabase) — basta chiedere.
-- La password è visibile a chiunque legga il codice sorgente: non è una vera misura di
-  sicurezza, serve solo a evitare modifiche accidentali di un visitatore curioso.
+Come funziona (nessun database): piccole funzioni Vercel in `api/` salvano il contenuto e le foto
+in **Vercel Blob**; il sito li legge all'apertura. La password si controlla sul server.
+
+### Configurazione su Vercel (una sola volta)
+
+1. Progetto → **Storage** → *Create* → **Blob** → collegalo al progetto (crea da solo la variabile `BLOB_READ_WRITE_TOKEN`).
+2. Progetto → **Settings → Environment Variables** → aggiungi `MANAGER_PASSWORD` con la password scelta (Production).
+3. **Deployments → Redeploy** per applicare le variabili.
+4. Progetto → **Settings → Deployment Protection** → *Vercel Authentication* disattivata, altrimenti i clienti non vedono il sito.
+
+La password non è nel codice né nel repository: per cambiarla basta cambiare la variabile e rifare il deploy.
+Il server accetta solo testi e foto JPEG caricate dal manager, mai HTML o link a foto esterne.
 
 ## Foto da aggiungere
 
 Metti le immagini in `img/` con questi nomi esatti (il sito le mostra automaticamente appena presenti,
 finché mancano resta visibile un placeholder col segnaposto). In alternativa puoi caricarle
-direttamente dall'Area manager (vengono salvate solo nel tuo browser, vedi sopra).
+direttamente dall'Area manager (vengono salvate sul server e le vedono tutti).
 
 - `img/hero.jpg` — foto interno del locale (sfondo della prima sezione)
 - `img/team-1.jpg`, `img/team-2.jpg`, `img/team-3.jpg` — foto dei tre barbieri

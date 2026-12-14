@@ -1,0 +1,10 @@
+{
+  "name": "daoudi-barber",
+  "private": true,
+  "type": "module",
+  "description": "Sito Daoudi Barber Shop: pagina statica + piccole funzioni Vercel per l'Area manager",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@vercel/blob": "2.9.0"
+  }
+}
