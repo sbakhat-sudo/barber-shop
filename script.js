@@ -83,6 +83,7 @@
 
   // Controlla la bozza prima di salvare: ritorna un messaggio d'errore oppure null.
   function validate() {
+    if (!state.contact.address.trim()) return "L'indirizzo non può essere vuoto: serve per la mappa e per i contatti.";
     for (var i = 0; i < state.services.length; i++) {
       if (!state.services[i].name.trim()) return "Un servizio non ha il nome: compilalo oppure eliminalo.";
     }
@@ -639,7 +640,20 @@
     var telHref = "tel:" + c.phone.replace(/[^+\d]/g, "");
     var mailHref = "mailto:" + c.email;
 
-    document.getElementById("view-address").textContent = c.address;
+    // L'indirizzo c'è sempre: se qualcuno lo svuota, si torna a quello di default.
+    var addr = (c.address || "").trim() || DEFAULTS.contact.address;
+    document.getElementById("view-address").textContent = addr;
+    var mapsLink = document.getElementById("cta-maps");
+    if (mapsLink) {
+      mapsLink.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr);
+      document.getElementById("cta-maps-addr").textContent = addr;
+    }
+    // La mappa segue l'indirizzo (non mentre si digita nel pannello manager, per non ricaricarla a ogni tasto).
+    var mapFrame = document.getElementById("map-frame");
+    if (mapFrame && !editMode && addr !== DEFAULTS.contact.address) {
+      var mapSrc = "https://www.google.com/maps?q=" + encodeURIComponent(addr) + "&output=embed";
+      if (mapFrame.getAttribute("src") !== mapSrc) mapFrame.setAttribute("src", mapSrc);
+    }
     var phoneLink = document.getElementById("view-phone-link");
     phoneLink.textContent = c.phone; phoneLink.href = telHref;
     var emailLink = document.getElementById("view-email-link");
