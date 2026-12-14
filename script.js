@@ -95,9 +95,106 @@
     return null;
   }
 
+  // ---------- Pubblicazione su GitHub (senza database) ----------
+  // Il contenuto "vero" del sito vive nel file content.json del repository: tutti i visitatori
+  // (PC e telefono) lo leggono all'apertura. "Salva modifiche" lo aggiorna tramite l'API di GitHub
+  // usando un token personale che il manager inserisce UNA volta da "Pubblicazione" (resta solo
+  // in questo browser, mai nel codice). Il sito online si aggiorna quando l'hosting ripubblica.
+  var PUBLISH_REPO = "sbakhat-sudo/barber-shop";
+  var PUBLISH_BRANCH = "main";
+  var PUBLISH_FILE = "content.json";
+  var TOKEN_KEY = "daoudi-gh-token";
+  var publishStatus = ""; // "", "working", "ok", "error"
+
+  function getToken() {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+  }
+
+  function utf8ToBase64(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+
+  function ghRequest(method, body, token) {
+    var url = "https://api.github.com/repos/" + PUBLISH_REPO + "/contents/" + PUBLISH_FILE;
+    if (method === "GET") url += "?ref=" + PUBLISH_BRANCH;
+    return fetch(url, {
+      method: method,
+      headers: {
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token,
+        "X-GitHub-Api-Version": "2022-11-28"
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+  }
+
+  // Scrive content.json nel repository. Ritorna una Promise che si risolve a true se è andata a buon fine.
+  function publishToGitHub(token, attempt) {
+    var json = JSON.stringify(state, null, 1);
+    return ghRequest("GET", null, token).then(function (res) {
+      if (res.status === 404) return null; // il file non esiste ancora: lo crea
+      if (res.status === 401 || res.status === 403) throw new Error("token");
+      if (!res.ok) throw new Error("GET " + res.status);
+      return res.json().then(function (j) { return j.sha; });
+    }).then(function (sha) {
+      var body = { message: "Aggiorna contenuti del sito (Area manager)", content: utf8ToBase64(json), branch: PUBLISH_BRANCH };
+      if (sha) body.sha = sha;
+      return ghRequest("PUT", body, token);
+    }).then(function (res) {
+      if (res.status === 409 && !attempt) return publishToGitHub(token, 1); // il file è cambiato nel frattempo: riprova
+      // 404 sul PUT = GitHub nasconde il repository a un token senza accesso: stesso rimedio.
+      if (res.status === 401 || res.status === 403 || res.status === 404) throw new Error("token");
+      if (!res.ok) throw new Error("PUT " + res.status);
+      return true;
+    });
+  }
+
+  function publish() {
+    var token = getToken();
+    if (!token) {
+      publishStatus = "";
+      toast("Salvato su questo dispositivo. Per pubblicarlo per tutti imposta \"Pubblicazione\".", "ok");
+      return;
+    }
+    publishStatus = "working";
+    updateAdminBar();
+    publishToGitHub(token, 0).then(function () {
+      publishStatus = "ok";
+      updateAdminBar();
+      toast("Pubblicato ✓ Sul sito online compare tra 1–2 minuti.", "ok");
+    }, function (err) {
+      publishStatus = "error";
+      updateAdminBar();
+      var msg = err && err.message === "token"
+        ? "Pubblicazione rifiutata: il token non è valido o non ha il permesso. Controllalo in \"Pubblicazione\"."
+        : "Pubblicazione non riuscita (controlla la connessione). Le modifiche sono salvate su questo dispositivo: riprova con Salva.";
+      toast(msg, "error");
+    });
+  }
+
+  // Legge il contenuto pubblicato (content.json) e lo usa se è più recente di quello locale.
+  function loadPublished() {
+    fetch(PUBLISH_FILE + "?t=" + Date.now(), { cache: "no-store" }).then(function (res) {
+      if (!res.ok) return null;
+      return res.json();
+    }).then(function (remote) {
+      if (!remote || !remote.updatedAt) return;
+      if (dirty) return; // il manager sta modificando: non sovrascrivere la bozza
+      if (state.updatedAt && state.updatedAt >= remote.updatedAt) return;
+      state = Object.assign(clone(DEFAULTS), remote);
+      renderAll();
+    }).catch(function () {});
+  }
+
   function saveNow() {
     var problem = validate();
     if (problem) { toast(problem, "error"); return false; }
+    state.updatedAt = new Date().toISOString();
     try {
       localStorage.setItem(CONTENT_KEY, JSON.stringify(state));
     } catch (e) {
@@ -106,8 +203,53 @@
     }
     dirty = false;
     updateAdminBar();
-    toast("Modifiche salvate su questo dispositivo ✓", "ok");
+    publish();
     return true;
+  }
+
+  function showPublishSettings() {
+    var overlay = el("div", "modal-overlay");
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    var box = el("div", "modal-box");
+    box.appendChild(el("h3", null, "Pubblicazione"));
+    box.appendChild(el("p", "muted small",
+      "Per far vedere le modifiche a tutti (PC e telefono) serve un token GitHub personale, da creare una sola volta: " +
+      "GitHub → Settings → Developer settings → Fine-grained tokens → repository «barber-shop» → permesso «Contents: Read and write». " +
+      "Il token resta solo in questo browser."));
+    var input = el("input");
+    input.type = "password";
+    input.placeholder = "github_pat_…";
+    input.autocomplete = "off";
+    input.value = getToken();
+    box.appendChild(input);
+    var actions = el("div", "modal-actions modal-actions-wrap");
+    function close() { overlay.remove(); }
+    var cancel = el("button", "btn btn-ghost btn-sm", "Chiudi");
+    cancel.type = "button";
+    cancel.addEventListener("click", close);
+    var remove = el("button", "btn btn-danger btn-sm", "Rimuovi token");
+    remove.type = "button";
+    remove.addEventListener("click", function () {
+      try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      close(); toast("Token rimosso: le modifiche resteranno solo su questo dispositivo.", "ok");
+    });
+    var ok = el("button", "btn btn-accent btn-sm", "Salva token");
+    ok.type = "button";
+    ok.addEventListener("click", function () {
+      var v = input.value.trim();
+      if (!v) { toast("Incolla il token.", "error"); return; }
+      try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { toast("Impossibile salvare il token in questo browser.", "error"); return; }
+      close(); toast("Token salvato ✓ Ora «Salva modifiche» pubblica per tutti.", "ok");
+    });
+    actions.appendChild(cancel);
+    if (getToken()) actions.appendChild(remove);
+    actions.appendChild(ok);
+    box.appendChild(actions);
+    overlay.appendChild(box);
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
+    document.body.appendChild(overlay);
+    input.focus();
   }
 
   function discardChanges() {
@@ -172,8 +314,13 @@
     var save = document.getElementById("admin-save");
     var discard = document.getElementById("admin-discard");
     if (!status || !save || !discard) return;
-    status.textContent = dirty ? "Modifiche non salvate" : "Tutto salvato";
-    status.className = "admin-status" + (dirty ? " dirty" : "");
+    var text = "Tutto salvato";
+    if (dirty) text = "Modifiche non salvate";
+    else if (publishStatus === "working") text = "Pubblicazione in corso…";
+    else if (publishStatus === "ok") text = "Salvato e pubblicato";
+    else if (publishStatus === "error") text = "Salvato qui, non pubblicato";
+    status.textContent = text;
+    status.className = "admin-status" + (dirty || publishStatus === "error" ? " dirty" : "");
     save.disabled = !dirty;
     discard.disabled = !dirty;
   }
@@ -558,6 +705,7 @@
     });
 
     document.getElementById("admin-save").addEventListener("click", saveNow);
+    document.getElementById("admin-publish-settings").addEventListener("click", showPublishSettings);
     document.getElementById("admin-discard").addEventListener("click", function () {
       showDialog("Annullare le modifiche?", "Tutto quello che hai cambiato dall'ultimo salvataggio andrà perso.", [
         { label: "No, continua", cls: "btn-ghost" },
@@ -697,6 +845,7 @@
     initYear();
     renderAll();
     initAdmin();
+    loadPublished();
     initNavScroll();
     initLogoIntro();
     initHeroSpotlight();
