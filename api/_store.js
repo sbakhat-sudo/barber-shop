@@ -2,7 +2,7 @@
 // Funziona sia con uno store Blob "public" sia "private": si prova prima uno, poi l'altro, e si ricorda
 // quello che funziona. Le foto non vengono mai servite direttamente dallo store ma da /api/photo,
 // così non dipende dal tipo di store scelto.
-import { get, put, BlobAccessError } from "@vercel/blob";
+import { get, put } from "@vercel/blob";
 
 let knownAccess = null;
 
@@ -10,8 +10,10 @@ function accessOrder() {
   return knownAccess ? [knownAccess] : ["public", "private"];
 }
 
-function isAccessMismatch(err) {
-  return err instanceof BlobAccessError || (err && err.name === "BlobAccessError");
+// Con il tipo sbagliato di store (public/private) la libreria dà un errore: qualunque errore del primo
+// tentativo fa provare l'altro tipo. Se falliscono entrambi, si propaga l'ultimo.
+function isAccessMismatch() {
+  return true;
 }
 
 export async function readBlob(pathname) {
